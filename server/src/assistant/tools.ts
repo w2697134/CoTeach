@@ -1043,6 +1043,8 @@ const handlers: Record<string, Handler> = {
       to = s.name;
     } else {
       const k = findClass(ctx.user.id, String(a.class ?? ''));
+      // 群里的话全班都看得到：用单数「你」是对一个人说的口吻（比如照搬了写给一个人的草稿），退回去改成对全班说
+      if (/你(?!们)/.test(words)) throw bad(`发到「${k.name}」群里的话全班都看得到，这段是对一个人说的口吻，改成对全班说再发`);
       const all = await callApi<{ chats: { id: number; classId: number | null }[] }>(ctx.user.id, 'GET', '/messages');
       const g = all.chats.find((c) => c.classId === k.id);
       if (!g) throw bad(`「${k.name}」已经归档了，群里不能说话`);

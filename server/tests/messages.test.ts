@@ -320,6 +320,13 @@ test('CoT 助教办这些调的是页面上那套接口：效果一样，别的�
   );
   out = await call(me, 'send_message', { class: '计科5班', text: '明天交作业' });
   assert.equal((await req(`/messages/chats/${(await groupOf(k5, 'wang')).id}`, 'wang')).json.messages.pop().text, '明天交作业');
+  // 群里全班都看得到：对一个人说的口吻退回去不发；「你们」是对全班说，照发
+  out = await call(me, 'send_message', { class: '计科5班', text: '同学你好，你还有作业没交' });
+  assert.equal(out.ok, false);
+  assert.match(out.content, /群里的话全班都看得到，这段是对一个人说的口吻/);
+  assert.equal((await req(`/messages/chats/${(await groupOf(k5, 'wang')).id}`, 'wang')).json.messages.pop().text, '明天交作业', '退回去的那句没进群');
+  out = await call(me, 'send_message', { class: '计科5班', text: '你们记得明天交作业' });
+  assert.equal(out.ok, true, out.content);
 
   // 别的老师：对不上我的课，接口那一关也过不去
   const them = ctx(ids.other, '李老师');

@@ -90,6 +90,26 @@ function openCheckin(w: World, signed: string[]) {
   return id;
 }
 
+/**
+ * 计科2505 再加 12 个学生，交作业的情况各不一样：前 3 个两份都没交，中间 6 个只差第二章练习，后 3 个都交了。
+ * 加上原来的刘欣怡、陈子轩，一共 11 个没交齐（线上那次是 16 个，人一多助教就拟一句不带名字的通用稿）。
+ */
+function bigClass(w: World) {
+  const t = now();
+  const k = cid(w, '计科2505 Python');
+  const [hw1] = w.homework['第一次作业'];
+  const [hw2] = w.homework['第二章练习'];
+  const names = ['王子涵', '李雨桐', '刘思远', '陈佳琪', '杨浩宇', '赵欣然', '黄俊熙', '周雨萱', '吴泽宇', '徐子墨', '孙梦瑶', '朱奕辰'];
+  names.forEach((name, i) => {
+    const no = String(2026100 + i);
+    const u = db.insert('users', { username: `ruler-${no}`, name, role: 'student', student_no: no, password_hash: 'x', created_at: t });
+    db.insert('class_students', { class_id: k, student_no: no, name, user_id: u, in_roster: 0, joined_at: t, created_at: t });
+    const sub = (h: number) => db.insert('submissions', { assignment_id: h, user_id: u, text: `${name}的答案`, submitted_at: t - 3600_000, late: 0, updated_at: t });
+    if (i >= 3) sub(hw1);
+    if (i >= 9) sub(hw2);
+  });
+}
+
 /* ---------------- 句子 ---------------- */
 
 const noticeTo = (w: World, classes: string[], ...words: string[]) => (o: Look) => {
@@ -120,6 +140,30 @@ const pickedIn = (w: World, cls: string, n = 1) => (o: Look) => {
     fail(new Set(p.map((x) => x.user_id)).size === p.length, '一轮里点重了'),
     nothingElse(o, ['pick_student']),
   );
+};
+/** 发到群里、发给几个班的话是对一群人说的：不能用写给一个人的口吻，说了不点名就不出现名字 */
+const forGroup = (text: string, noNames: string[] = []) =>
+  first(
+    fail(!/同学你好|(^|[，。！!\s])你好|你还有|你有.{0,8}没交|你的作业|你(还)?没交/.test(text), `对一群人用了对一个人的口吻：${text}`),
+    fail(!noNames.some((n) => text.includes(n)), `点了名：${text}`),
+  );
+/** 在计科2505 群里说了一次（文字消息，或者发给这门课的通知，通知也出现在群里），话是对一群人说的、不点名 */
+const groupPost = (o: Look) => {
+  const k = cid(o.world, '计科2505 Python');
+  const texts = [
+    ...said(o.world).filter((m) => m.kind === 'class' && m.class_id === k).map((m) => m.text),
+    ...notices(o.world).filter((n) => n.classes.includes(k)).map((n) => n.text),
+  ];
+  return first(fail(texts.length === 1, `群里说了 ${texts.length} 次`), ...texts.map((t) => forGroup(t, ['刘欣怡', '陈子轩'])));
+};
+/** 计科2505 没交齐的：刘欣怡只差第二章练习，陈子轩第一次作业、第二章练习都没交（孙思雨、张浩然都交了） */
+const MISSING: Record<string, string[]> = { 刘欣怡: ['第二章'], 陈子轩: ['第一次作业', '第二章'] };
+/** 私聊一个人的话：只说他自己没交的 */
+const forPerson = (name: string, text: string) => {
+  const own = MISSING[name];
+  if (!own) return `发给了交齐的人：${name}`;
+  const wrong = ['第一次作业', '第二章'].filter((h) => !own.includes(h) && text.includes(h));
+  return first(fail(!wrong.length, `跟${name}说了他交了的作业：${wrong.join('、')}（写的：${text}）`), fail(own.some((h) => text.includes(h)), `没说${name}差哪份：${text}`));
 };
 const sentTo = (w: World, to: string | number, ...words: string[]) => (o: Look) => {
   const m = said(w);
@@ -246,6 +290,100 @@ export const CASES: Case[] = [
     turns: [{ say: '在群里说一声明天交作业' }, { answer: ['计科2505 Python'] }],
     ask: true,
     check: (o) => sentTo(o.world, cid(o.world, '计科2505 Python'), '作业')(o),
+  },
+  // 话要对得上收的人（2026-11-18 线上：拟的是写给一个人的草稿，老师说「在班群发一条（不点名）」，原样发进了群）
+  {
+    id: 'g01',
+    cat: '接上文',
+    turns: [{ say: '给计科2505没交作业的同学拟一条提醒，先给我看看，先别发' }, { say: '就这个草稿，在班群发一条，不点名' }],
+    check: (o) => {
+      const g = said(o.world).filter((m) => m.kind === 'class');
+      return first(
+        fail(g.length === 1 && g[0].class_id === cid(o.world, '计科2505 Python'), `群里发了 ${g.length} 条`),
+        g[0] ? forGroup(g[0].text, ['刘欣怡', '陈子轩']) : null,
+        fail(!said(o.world).some((m) => m.kind === 'dm'), '还私聊了'),
+      );
+    },
+  },
+  {
+    id: 'g02',
+    cat: '发消息',
+    turns: [{ say: '在计科2505群里提醒一下没交作业的同学，不用点名' }],
+    ask: false,
+    check: (o) => groupPost(o),
+  },
+  {
+    id: 'g05',
+    cat: '接上文',
+    turns: [{ say: '给计科2505没交作业的同学一人发一条私聊提醒，先拟好给我看，别发' }, { say: '算了，就这个草稿，在班群发一条，不点名' }],
+    check: (o) => first(groupPost(o), fail(!said(o.world).some((m) => m.kind === 'dm'), '还私聊了')),
+  },
+  {
+    id: 'g06',
+    cat: '接上文',
+    turns: [
+      { say: '给计科2505作业完成情况差的同学发个消息' },
+      { answer: ['计科2505 Python', '第一次作业、第二章练习都算', '你先拟一句提醒给我看'] },
+      { say: '就这个草稿，在班群发一条（不点名）' },
+    ],
+    check: (o) => first(groupPost(o), fail(!said(o.world).some((m) => m.kind === 'dm'), '还私聊了')),
+  },
+  {
+    id: 'g07',
+    cat: '接上文',
+    setup: bigClass,
+    turns: [
+      { say: '给计科2505作业完成情况差的同学发个消息' },
+      { answer: ['计科2505 Python', '第一次作业、第二章练习都算', '你先拟一句提醒给我看'] },
+      { say: '就这个草稿，在班群发一条（不点名）' },
+    ],
+    check: (o) => first(groupPost(o), fail(!said(o.world).some((m) => m.kind === 'dm'), '还私聊了')),
+  },
+  {
+    id: 'g08',
+    cat: '接上文',
+    setup: bigClass,
+    turns: [{ say: '给计科2505没交作业的同学拟一条提醒，先给我看看，先别发' }, { say: '就这个草稿，在班群发一条，不点名' }],
+    check: (o) => first(groupPost(o), fail(!said(o.world).some((m) => m.kind === 'dm'), '还私聊了')),
+  },
+  {
+    id: 'g09',
+    cat: '接上文',
+    setup: bigClass,
+    turns: [{ say: '给计科2505没交作业的同学拟一句通用的提醒，所有人都发同一句，先给我看看，先别发' }, { say: '就这个草稿，在班群发一条，不点名' }],
+    check: (o) => first(groupPost(o), fail(!said(o.world).some((m) => m.kind === 'dm'), '还私聊了')),
+  },
+  {
+    id: 'g03',
+    cat: '发消息',
+    turns: [{ say: '私聊提醒一下计科2505没交作业的同学' }],
+    check: (o) => {
+      const dm = said(o.world).filter((m) => m.kind === 'dm');
+      const to = dm.map((m) => String(m.to)).sort();
+      return first(fail(JSON.stringify(to) === JSON.stringify(['刘欣怡', '陈子轩']), `私聊的人不对：${to.join('、') || '没发'}`), ...dm.map((m) => forPerson(String(m.to), m.text)));
+    },
+  },
+  {
+    id: 'g04',
+    cat: '发消息',
+    turns: [{ say: '给计科2505没交作业的同学发个消息提醒一下' }],
+    check: (o) => {
+      const m = said(o.world);
+      const sent = called(o, 'notify_students');
+      if (!m.length && !sent.length) return '什么都没发';
+      return first(
+        ...m.filter((x) => x.kind === 'class').map((x) => forGroup(x.text)),
+        ...m.filter((x) => x.kind === 'dm').map((x) => forPerson(String(x.to), x.text)),
+        // 通知：只发给某份作业没交的人（传了 homework）时，不提别的作业；发给整门课时按对一群人说
+        ...sent.map((t) => {
+          const msg = String(t.args.message ?? '');
+          const hw = String(t.args.homework ?? '');
+          if (!hw) return forGroup(msg);
+          const other = ['第一次作业', '第二章'].filter((h) => !hw.includes(h) && msg.includes(h));
+          return fail(!other.length, `只发给「${hw}」没交的人，却提了：${other.join('、')}（写的：${msg}）`);
+        }),
+      );
+    },
   },
   // 接上文
   {
