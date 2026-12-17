@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useQueries, useQueryClient } from '@tanstack/react-query';
-import { ChevronRight, Plus } from 'lucide-react';
+import { ChevronRight, FileText, Plus } from 'lucide-react';
 import { useCrumbs } from '../../components/layout/Crumbs';
 import { fmtTime } from '../../lib/format';
 import { toast } from '../../lib/store';
@@ -11,22 +11,20 @@ import { KeeperPanel, type KeeperHandle } from './KeeperPanel';
 import { KnowledgeTools } from './Manage';
 import { NewKnowledgeBaseModal } from './NewKnowledgeBase';
 import { pickedFromDrop, type Picked } from './intake';
-import { NoteCard, WritingCard } from './Cards';
 import { ActivityList, type KbActivity } from './Activity';
 import { DropCover, DropTray, useHandIn, usePageDrop } from './DropTray';
-import { activitiesOf, isOriginal, nameOf, originsOf, suggestionsFor, touchedAt, type Origins } from './insight';
+import { activitiesOf, isOriginal, nameOf, originsOf, pathName, suggestionsFor, touchedAt } from './insight';
 
 const byName = (a: TreeFile, b: TreeFile) => nameOf(a).localeCompare(nameOf(b), 'zh', { numeric: true });
 
 /**
- * 一个知识库摆成一段：书本图标、名字、几篇笔记几份原件、最近哪天整理过；下面是最近动过的三篇笔记，看得到写了什么。
- * 名字旁边的「⋯」改名、删除。
+ * 一个知识库一张卡片：书本图标、名字、几篇笔记几份原件；中间列最近动过的三篇笔记的名字，点名字直接打开那篇；
+ * 底下写哪天整理过。点卡片别的地方进这个库，右上角「⋯」改名、删除。
  */
-function KbShelf({
+function KbCard({
   kb,
   files,
   loading,
-  origins,
   touched,
   lastAt,
   live,
@@ -37,7 +35,6 @@ function KbShelf({
   kb: KnowledgeBase;
   files: TreeFile[];
   loading: boolean;
-  origins: Origins;
   touched: Map<string, { at: number; added: boolean }>;
   lastAt: number | null;
   /** 助教这会儿在这个库里写、改的笔记 */
@@ -54,80 +51,87 @@ function KbShelf({
   // 正在改的排最前，再是最近动过的
   const rank = (f: TreeFile) => (working.has(f.path) ? Infinity : (touched.get(f.path)?.at ?? 0));
   const recent = [...notes].sort((a, b) => rank(b) - rank(a) || byName(a, b)).slice(0, Math.max(0, 3 - writing.length));
-  const meta = [
-    notes.length && `${notes.length} 篇笔记`,
-    originals.length && `${originals.length} 份原件`,
-    kb.term,
-    kb.status === 'archived' && '已封存',
-    lastAt && `${fmtTime(lastAt, false)}整理过`,
-  ]
+  const counts = [notes.length && `${notes.length} 篇笔记`, originals.length && `${originals.length} 份原件`, kb.term, kb.status === 'archived' && '已封存']
     .filter(Boolean)
     .join(' · ');
   return (
-    <section>
-      <div className="flex items-center gap-3">
-        <button type="button" onClick={onOpen} onPointerEnter={onHover} onFocus={onHover} className="group flex min-w-0 flex-1 items-center gap-3 text-left">
-          <img src="/illustrations/kb/books.webp" alt="" draggable={false} className="size-12 shrink-0 select-none object-contain transition-transform duration-200 group-hover:-rotate-3 group-hover:scale-105" />
-          <span className="min-w-0">
-            <span className="flex items-center gap-2">
-              <span className="truncate text-[18px] font-semibold text-ink transition-colors group-hover:text-brand-ink">{kb.name}</span>
-              {kb.pending > 0 && <span className="shrink-0 rounded-full bg-brand px-2 text-[13px] font-medium leading-[22px] text-white">{kb.pending} 处等你确认</span>}
-            </span>
-            {meta && <span className="mt-0.5 block truncate text-[14px] text-ink-3">{meta}</span>}
-          </span>
-        </button>
-        <KnowledgeTools kb={kb} />
-        <button type="button" onClick={onOpen} className="hidden shrink-0 items-center gap-0.5 text-[14px] text-brand-ink transition-colors hover:text-brand sm:inline-flex">
+    <article className="group relative flex flex-col rounded-2xl border border-line bg-surface p-4 shadow-xs transition-[border-color,box-shadow,transform] duration-150 hover:-translate-y-0.5 hover:border-brand/35 hover:shadow-md sm:p-5">
+      <button
+        type="button"
+        onClick={onOpen}
+        onPointerEnter={onHover}
+        onFocus={onHover}
+        aria-label={`打开${kb.name}`}
+        className="absolute inset-0 rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
+      />
+      <div className="pointer-events-none flex items-start gap-3">
+        <img
+          src="/illustrations/kb/books.webp"
+          alt=""
+          draggable={false}
+          className="size-12 shrink-0 select-none object-contain transition-transform duration-200 group-hover:-rotate-3 group-hover:scale-105"
+        />
+        <div className="min-w-0 flex-1 pt-0.5">
+          <h3 className="line-clamp-2 break-words text-[17px] font-semibold leading-6 text-ink transition-colors group-hover:text-brand-ink">{kb.name}</h3>
+          {counts && <p className="mt-0.5 truncate text-[14px] text-ink-3">{counts}</p>}
+        </div>
+        <div className="pointer-events-auto relative z-10 -mr-1.5 -mt-1">
+          <KnowledgeTools kb={kb} />
+        </div>
+      </div>
+      {kb.pending > 0 && (
+        <span className="pointer-events-none mt-3 self-start rounded-full bg-brand px-2 text-[13px] font-medium leading-[22px] text-white">{kb.pending} 处等你确认</span>
+      )}
+      <div className="pointer-events-none mt-4 flex-1">
+        {loading ? (
+          <div className="space-y-2.5 px-1 pt-1">
+            <Skeleton className="h-4 w-4/5" />
+            <Skeleton className="h-4 w-3/5" />
+            <Skeleton className="h-4 w-2/3" />
+          </div>
+        ) : recent.length + writing.length ? (
+          <ul className="-mx-2 space-y-0.5">
+            {writing.map((p) => (
+              <li key={`writing:${p}`} className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-[15px] text-brand-ink">
+                <span className="mx-[5px] size-1.5 shrink-0 animate-pulse rounded-full bg-brand" />
+                <span className="min-w-0 truncate">{pathName(p)}</span>
+                <span className="ml-auto shrink-0 pl-2 text-[13px]">在写</span>
+              </li>
+            ))}
+            {recent.map((f) => (
+              <li key={f.path}>
+                <button
+                  type="button"
+                  onClick={() => onOpenFile(f.path)}
+                  className="pointer-events-auto relative z-10 flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[15px] text-ink-2 transition-colors hover:bg-surface-2 hover:text-ink"
+                >
+                  <FileText className="size-4 shrink-0 text-ink-3" />
+                  <span className="min-w-0 truncate">{pathName(f.path)}</span>
+                  {working.has(f.path) && <span className="ml-auto shrink-0 pl-2 text-[13px] text-brand-ink">在改</span>}
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="rounded-xl bg-surface-2 px-3 py-5 text-center text-[14px] text-ink-3">
+            {originals.length ? `${originals.length} 份原件，还没整理成笔记` : '还没有资料'}
+          </p>
+        )}
+      </div>
+      <div className="pointer-events-none mt-4 flex items-center gap-2 text-[13px] text-ink-3">
+        <span className="min-w-0 truncate">{lastAt ? `${fmtTime(lastAt, false)}整理过` : ''}</span>
+        <span className="ml-auto inline-flex shrink-0 items-center gap-0.5 text-brand-ink">
           {files.length ? `全部 ${files.length} 份` : '打开'}
           <ChevronRight className="size-4" />
-        </button>
+        </span>
       </div>
-      {loading ? (
-        <div className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(216px,1fr))] gap-3">
-          {[0, 1, 2].map((i) => (
-            <Skeleton key={i} className="h-[176px] rounded-2xl" />
-          ))}
-        </div>
-      ) : recent.length + writing.length ? (
-        <div className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(216px,1fr))] gap-3">
-          {writing.map((p) => (
-            <WritingCard key={`writing:${p}`} path={p} />
-          ))}
-          {recent.map((f) => (
-            <NoteCard
-              key={f.path}
-              cid={kb.id}
-              file={f}
-              originals={originals}
-              origins={origins}
-              touched={touched.get(f.path)}
-              working={working.has(f.path)}
-              onOpen={onOpenFile}
-            />
-          ))}
-        </div>
-      ) : (
-        <button
-          type="button"
-          onClick={onOpen}
-          className="mt-4 w-full rounded-2xl border border-dashed border-line-strong px-4 py-6 text-center text-[15px] text-ink-2 transition-colors hover:border-brand/50 hover:text-brand-ink"
-        >
-          {originals.length ? `${originals.length} 份原件，还没整理成笔记` : '还没有资料'}
-        </button>
-      )}
-      {files.length > 0 && (
-        <button type="button" onClick={onOpen} className="mt-3 inline-flex items-center gap-0.5 text-[14px] text-brand-ink sm:hidden">
-          全部 {files.length} 份
-          <ChevronRight className="size-4" />
-        </button>
-      )}
-    </section>
+    </article>
   );
 }
 
 /**
  * 知识库最外层：老师的资料空间。最上面是交资料的地方（交到哪个库由助教看内容定），接着「最近」助教整理了什么，
- * 下面每个知识库一段，摆着最近动过的笔记。右边是 CoT 助教，只有一个，管所有的知识库。
+ * 下面每个知识库一张卡片，排成网格。右边是 CoT 助教，只有一个，管所有的知识库。
  */
 export function KnowledgeHomePage() {
   useCrumbs([{ label: '知识库' }]);
@@ -233,14 +237,14 @@ export function KnowledgeHomePage() {
                     onOpenChange={openChange}
                     onOpenAll={list.length === 1 ? () => navigate(`/knowledge/${list[0].id}?v=changes`) : undefined}
                   />
-                  <div className="mt-9 space-y-10">
+                  {/* 一个知识库一张卡片，排成网格；最后一格新建 */}
+                  <div className="mt-9 grid grid-cols-1 gap-4 sm:grid-cols-[repeat(auto-fill,minmax(300px,1fr))]">
                     {shelves.map((s) => (
-                      <KbShelf
+                      <KbCard
                         key={s.kb.id}
                         kb={s.kb}
                         files={s.files}
                         loading={s.loading}
-                        origins={s.origins}
                         touched={s.touched}
                         lastAt={s.lastAt}
                         live={status.touching.filter((t) => t.kbId === s.kb.id || (t.kbId === null && list.length === 1)).map((t) => t.path)}
@@ -249,15 +253,15 @@ export function KnowledgeHomePage() {
                         onHover={() => prefetch(s.kb.id)}
                       />
                     ))}
+                    <button
+                      type="button"
+                      onClick={() => setCreating(true)}
+                      className="flex min-h-[56px] items-center justify-center gap-2 rounded-2xl border border-dashed border-line-strong text-[15px] text-ink-2 transition-colors hover:border-brand/50 hover:bg-brand-soft/40 hover:text-brand-ink sm:min-h-[160px] sm:flex-col"
+                    >
+                      <Plus className="size-4 sm:size-5" />
+                      新建知识库
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setCreating(true)}
-                    className="mt-10 flex w-full items-center justify-center gap-2 rounded-2xl border border-dashed border-line-strong py-4 text-[15px] text-ink-2 transition-colors hover:border-brand/50 hover:bg-brand-soft/40 hover:text-brand-ink"
-                  >
-                    <Plus className="size-4" />
-                    新建知识库
-                  </button>
                 </>
               )}
             </div>
