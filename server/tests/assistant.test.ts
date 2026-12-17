@@ -68,6 +68,10 @@ const say = async (message: string) => {
   return { runId: r.json.runId as number, status: await settled(r.json.runId) };
 };
 const events = (runId: number, type: string) => db.all<any>('SELECT * FROM kb_events WHERE run_id=? AND type=? ORDER BY id', runId, type).map((e) => JSON.parse(e.data));
+/** 布置、改作业要截止日期在以后：按今天（北京时间）往后数几天，测试哪天跑都对 */
+const ahead = (days: number) => new Date(Date.now() + 8 * 3_600_000 + days * 86_400_000).toISOString().slice(0, 10);
+const DUE = ahead(10);
+const DUE2 = ahead(12);
 
 test('时间按北京时间算', () => {
   assert.equal(time.parseTime('2026-11-27 23:59'), Date.parse('2026-11-27T23:59:00+08:00'));
@@ -154,7 +158,7 @@ test('班名对上两个：程序拦下，助教问老师；老师在卡片上�
   assert.equal(ask.questions[0].question, '发给哪个班？');
   assert.equal(db.value<number>("SELECT count(*) FROM assignments WHERE title='第三章课后题'"), 0);
 
-  script({ calls: [{ name: 'assign_homework', args: { classes: ['计科2505 Python'], title: '第三章课后题', due: '2026-11-27' } }] }, { text: '发好了。' });
+  script({ calls: [{ name: 'assign_homework', args: { classes: ['计科2505 Python'], title: '第三章课后题', due: DUE } }] }, { text: '发好了。' });
   const r = await req(`/keeper/runs/${first.runId}/answer`, { answers: [{ picks: ['计科2505 Python'] }] });
   assert.equal(r.status, 200, JSON.stringify(r.json));
   assert.equal(await settled(r.json.runId), 'done');
@@ -165,7 +169,7 @@ test('班名对上两个：程序拦下，助教问老师；老师在卡片上�
   const hw = db.all<any>("SELECT a.*, c.name FROM assignments a JOIN classes c ON c.id=a.class_id WHERE a.title='第三章课后题'");
   assert.deepEqual(
     hw.map((h) => [h.name, h.due_at, h.points, h.allow_late]),
-    [['计科2505 Python', Date.parse('2026-11-27T23:59:00+08:00'), 100, 1]],
+    [['计科2505 Python', Date.parse(`${DUE}T23:59:00+08:00`), 100, 1]],
   );
   assert.equal(db.get<any>('SELECT status FROM kb_runs WHERE id=?', first.runId).status, 'done');
   assert.deepEqual(events(first.runId, 'ask')[0].answered, [{ q: '发给哪个班？', a: '计科2505 Python' }]);
@@ -214,14 +218,14 @@ test('批改：打分写评语；撤回改回原来的；老师后来自己改�
 
 test('改作业、删作业、看谁交了；别的老师的班它够不着', async () => {
   script(
-    { calls: [{ name: 'update_homework', args: { homework: '第三章课后题', due: '2026-11-29 22:00', allow_late: false } }] },
+    { calls: [{ name: 'update_homework', args: { homework: '第三章课后题', due: `${DUE2} 22:00`, allow_late: false } }] },
     { calls: [{ name: 'homework_detail', args: { homework: '第三章课后题' } }] },
     { text: '改好了。' },
   );
   const r = await say('第三章课后题截止推到 29 号晚上 10 点，过了不收，再看看谁交了');
   assert.equal(r.status, 'done');
   const h = db.get<any>("SELECT * FROM assignments WHERE title='第三章课后题' AND deleted_at IS NULL");
-  assert.equal(h.due_at, Date.parse('2026-11-29T22:00:00+08:00'));
+  assert.equal(h.due_at, Date.parse(`${DUE2}T22:00:00+08:00`));
   assert.equal(h.allow_late, 0);
   const detail = seen.at(-1)!.at(-1);
   assert.match(String(detail.content), /已批 1：孙思雨 95/);
